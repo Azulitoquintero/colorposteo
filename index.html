@@ -31,7 +31,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 <body>
 <main>
   <div class="bar">
-    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="VA105100" aria-label="Código">
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Código" aria-label="Código">
     <button id="pause" class="ghost">Pausar</button>
   </div>
   <div class="cam">
@@ -56,7 +56,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 {
 const $=id=>document.getElementById(id);
 const v=$('v'),st=$('st'),inp=$('code'),lbl=$('lbl'),bc1=$('bc1'),box=$('box'),err=$('err');
-let paused=false,busy=false,worker=null,last='',hits=0,shown='';
+let pass=0,paused=false,busy=false,worker=null,last='',hits=0,shown='';
 
 function draw(svg,val){
   JsBarcode(svg,val,{format:'CODE128',width:3,height:100,margin:16,displayValue:false,background:'#fff',lineColor:'#000'});
@@ -74,18 +74,19 @@ function show(val){
 inp.addEventListener('input',()=>{const p=inp.value.toUpperCase().replace(/[^A-Z0-9]/g,'');inp.value=p;show(p)});
 $('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Seguir':'Pausar';st.textContent=paused?'En pausa':'Buscando…';paused?v.pause():v.play()};
 
-// Formato: 8 caracteres. El 1º siempre es letra (VA105100, G1206400), del 3º al 8º siempre números.
+// Formato: 8 caracteres. 1º siempre letra, últimos 5 siempre números (VA105100, G1206400, TAR39500).
 const toL={'6':'G','0':'O','1':'I','5':'S','8':'B','2':'Z','4':'A','7':'T'};
 const toD={O:'0',Q:'0',D:'0',U:'0',I:'1',L:'1',T:'1',S:'5',B:'8',Z:'2',G:'6',A:'4'};
 function fix(t){
   const lines=t.toUpperCase().split(/\n/).map(l=>l.replace(/[^A-Z0-9]/g,'')).filter(l=>l.length>=8);
   for(const l of lines){
     const c=l.slice(-8);
-    if(!/^[A-Z0-9]{2}[0-9OQDUILTSBZGA]{6}$/.test(c))continue;
-    if((c.slice(2).match(/[0-9]/g)||[]).length<3)continue;
+    const d=c.slice(3).replace(/[A-Z]/g,x=>toD[x]||x);
+    if(!/^[0-9]{5}$/.test(d))continue;
+    if((c.slice(3).match(/[0-9]/g)||[]).length<3)continue;
     const a=toL[c[0]]||c[0];
-    const d=c.slice(2).replace(/[A-Z]/g,x=>toD[x]||x);
-    return a+c[1]+d;
+    if(!/[A-Z]/.test(a))continue;
+    return a+c[1]+c[2]+d;
   }
   return '';
 }
@@ -127,7 +128,10 @@ async function tick(){
     crop.width=Math.round(sw*scale);crop.height=Math.round(sh*scale);
     cx.drawImage(v,sx0,sy0,sw,sh,0,0,crop.width,crop.height);
     const img=cx.getImageData(0,0,crop.width,crop.height),d=img.data;
-    for(let i=0;i<d.length;i+=4){const g=d[i+1];const val=g>130?0:255;d[i]=d[i+1]=d[i+2]=val}
+    let th=130;
+    if(pass++%2===0){const h=new Array(256).fill(0);let n=0;for(let i=1;i<d.length;i+=16){h[d[i]]++;n++}
+      let acc=0,p10=0,p97=255;for(let k=0;k<256;k++){acc+=h[k];if(acc<n*.10)p10=k;if(acc<n*.97)p97=k}th=(p10+p97)/2}
+    for(let i=0;i<d.length;i+=4){const g=d[i+1];const val=g>th?0:255;d[i]=d[i+1]=d[i+2]=val}
     cx.putImageData(img,0,0);
     const {data}=await worker.recognize(crop);
     const code=fix(data.text||'');
@@ -155,7 +159,7 @@ async function start(){
     await worker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',tessedit_pageseg_mode:'6'});
     st.textContent='Buscando recuadro rojo…';
   }catch(e){st.textContent='No cargó el lector. Revisa internet y recarga.'}
-  setInterval(tick,450);
+  setInterval(tick,300);
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&v.srcObject&&!paused)v.play()});
 if(window.JsBarcode)start();else window.addEventListener('load',start);
