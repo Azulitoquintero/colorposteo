@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Códigos en vivo</title>
+<style>
+:root{--red:#d7141a;--bg:#111;--ink:#eee;--line:#333}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.3 system-ui,-apple-system,sans-serif}
+main{height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto auto;gap:8px;padding:max(8px,env(safe-area-inset-top)) 10px max(10px,env(safe-area-inset-bottom))}
+.bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+input{font:700 22px/1 system-ui;letter-spacing:.04em;text-transform:uppercase;height:48px;padding:0 10px;border:2px solid var(--line);border-radius:12px;background:#1b1b1b;color:var(--ink);width:100%}
+input:focus{outline:none;border-color:var(--red)}
+button{font:700 16px system-ui;height:48px;padding:0 14px;border:0;border-radius:12px;background:var(--red);color:#fff}
+button.ghost{background:transparent;border:2px solid var(--line);color:var(--ink)}
+.cam{position:relative;border-radius:14px;overflow:hidden;background:#000}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.guide{position:absolute;left:10%;right:10%;top:28%;bottom:28%;border:3px dashed #fff9;border-radius:10px;pointer-events:none}
+.found{position:absolute;border:3px solid #3f3;border-radius:6px;pointer-events:none;display:none}
+#st{position:absolute;left:8px;bottom:8px;background:#000b;padding:4px 10px;border-radius:20px;font-size:14px}
+#err{position:absolute;inset:0;display:none;place-items:center;padding:20px;text-align:center;font-size:15px}
+.card{background:#fff;color:#111;border-radius:14px;padding:6px 10px 8px}
+.tag{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:#555;margin-bottom:4px}
+.tag b{font-size:20px;color:#111}.tag.red b{color:var(--red)}
+.bc{display:block;width:100%;height:clamp(64px,11vh,100px)}
+#bc2{width:50%;margin:0 auto}
+.empty{height:clamp(64px,11vh,100px);display:grid;place-items:center;color:#888;font-size:14px}
+</style>
+</head>
+<body>
+<main>
+  <div class="bar">
+    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="VA105100" aria-label="Código">
+    <button id="pause" class="ghost">Pausar</button>
+  </div>
+  <div class="cam">
+    <video id="v" playsinline muted autoplay></video>
+    <div class="guide"></div>
+    <div class="found" id="box"></div>
+    <div id="st">Cargando…</div>
+    <div id="err"></div>
+  </div>
+  <section class="card">
+    <div class="tag red"><span>Origen AG</span><b id="lbl">—</b></div>
+    <div id="bc1"><div class="empty">Apunta al recuadro rojo</div></div>
+  </section>
+  <section class="card">
+    <div class="tag"><span>Destino PR</span><b>4</b></div>
+    <svg id="bc2" class="bc"></svg>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const v=$('v'),st=$('st'),inp=$('code'),lbl=$('lbl'),bc1=$('bc1'),box=$('box'),err=$('err');
+let paused=false,busy=false,worker=null,last='',hits=0,shown='';
+
+function draw(svg,val){
+  JsBarcode(svg,val,{format:'CODE128',width:3,height:100,margin:16,displayValue:false,background:'#fff',lineColor:'#000'});
+  const w=parseFloat(svg.getAttribute('width')),h=parseFloat(svg.getAttribute('height'));
+  svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.removeAttribute('width');svg.removeAttribute('height');
+  svg.setAttribute('preserveAspectRatio','none');
+}
+function show(val){
+  val=(val||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+  shown=val;lbl.textContent=val||'—';
+  if(document.activeElement!==inp)inp.value=val;
+  if(!val){bc1.innerHTML='<div class="empty">Apunta al recuadro rojo</div>';return}
+  bc1.innerHTML='<svg class="bc"></svg>';draw(bc1.firstChild,val);
+}
+inp.addEventListener('input',()=>{const p=inp.value.toUpperCase().replace(/[^A-Z0-9]/g,'');inp.value=p;show(p)});
+$('pause').onclick=()=>{paused=!paused;$('pause').textContent=paused?'Seguir':'Pausar';st.textContent=paused?'En pausa':'Buscando…';paused?v.pause():v.play()};
+
+function fix(t){
+  const lines=t.toUpperCase().split(/\n/).map(l=>l.replace(/[^A-Z0-9]/g,''));
+  let m=null;
+  for(const l of lines){m=l.match(/^[A-Z]{2}[0-9OISBZG]{6}$/)||l.match(/[A-Z]{2}[0-9OISBZG]{6}/);if(m)break}
+  if(!m)for(const l of lines){m=l.match(/[A-Z]{1,3}[0-9][0-9OISBZG]{3,7}/);if(m)break}
+  if(!m)return '';
+  const s=m[0],k=s.search(/[0-9OISBZG]{4,}$/);
+  const L=s.slice(0,k),D=s.slice(k).replace(/O/g,'0').replace(/I/g,'1').replace(/S/g,'5').replace(/B/g,'8').replace(/Z/g,'2').replace(/G/g,'6');
+  return L+D;
+}
+
+const small=document.createElement('canvas'),sx=small.getContext('2d',{willReadFrequently:true});
+const crop=document.createElement('canvas'),cx=crop.getContext('2d',{willReadFrequently:true});
+
+function findRed(){
+  const W=160,H=Math.round(160*v.videoHeight/v.videoWidth);
+  small.width=W;small.height=H;sx.drawImage(v,0,0,W,H);
+  const d=sx.getImageData(0,0,W,H).data,rows=new Array(H).fill(0),cols=new Array(W).fill(0);
+  let n=0;
+  for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=(y*W+x)*4,r=d[i],g=d[i+1],b=d[i+2];if(r>140&&g<100&&b<120&&r-g>70){rows[y]++;cols[x]++;n++}}
+  if(n<W*H*0.02)return null;
+  const mr=Math.max(...rows),mc=Math.max(...cols);
+  let y0=rows.findIndex(c=>c>mr*.3),y1=H-1-[...rows].reverse().findIndex(c=>c>mr*.3);
+  let x0=cols.findIndex(c=>c>mc*.3),x1=W-1-[...cols].reverse().findIndex(c=>c>mc*.3);
+  if(x1-x0<10||y1-y0<6)return null;
+  const k=v.videoWidth/W;
+  return {x:x0*k,y:y0*k,w:(x1-x0+1)*k,h:(y1-y0+1)*k,W,H,x0,y0,x1,y1};
+}
+function placeBox(r){
+  if(!r){box.style.display='none';return}
+  // map video coords to element (object-fit: cover)
+  const ew=v.clientWidth,eh=v.clientHeight,vw=v.videoWidth,vh=v.videoHeight,s=Math.max(ew/vw,eh/vh);
+  const ox=(ew-vw*s)/2,oy=(eh-vh*s)/2;
+  Object.assign(box.style,{display:'block',left:(ox+r.x*s)+'px',top:(oy+r.y*s)+'px',width:(r.w*s)+'px',height:(r.h*s)+'px'});
+}
+
+async function tick(){
+  if(paused||busy||!worker||v.readyState<2){return}
+  busy=true;
+  try{
+    const vw=v.videoWidth,vh=v.videoHeight;
+    let r=findRed();placeBox(r);
+    let sx0,sy0,sw,sh;
+    if(r){sx0=r.x;sy0=r.y;sw=r.w;sh=r.h}else{sx0=vw*.1;sy0=vh*.28;sw=vw*.8;sh=vh*.44}
+    const scale=Math.min(2,1400/sw);
+    crop.width=Math.round(sw*scale);crop.height=Math.round(sh*scale);
+    cx.drawImage(v,sx0,sy0,sw,sh,0,0,crop.width,crop.height);
+    const img=cx.getImageData(0,0,crop.width,crop.height),d=img.data;
+    for(let i=0;i<d.length;i+=4){const g=d[i+1];const val=g>130?0:255;d[i]=d[i+1]=d[i+2]=val}
+    cx.putImageData(img,0,0);
+    const {data}=await worker.recognize(crop);
+    const code=fix(data.text||'');
+    if(code){
+      if(code===last)hits++;else{last=code;hits=1}
+      if(hits>=2&&code!==shown&&document.activeElement!==inp){show(code);if(navigator.vibrate)navigator.vibrate(60)}
+      st.textContent=code===shown?'Leído ✓ '+code:'Confirmando '+code+'…';
+    }else st.textContent=r?'Leyendo…':'Buscando recuadro rojo…';
+  }catch(e){st.textContent='Error leyendo, reintento…'}
+  busy=false;
+}
+
+async function start(){
+  draw($('bc2'),'4');
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}},audio:false});
+    v.srcObject=s;await v.play();
+  }catch(e){
+    err.style.display='grid';err.textContent='No se pudo abrir la cámara ('+(e.name||'error')+'). Dale permiso en Safari: aA → Ajustes del sitio web → Cámara. Mientras, puedes escribir el código arriba.';
+    st.style.display='none';return;
+  }
+  st.textContent='Cargando lector…';
+  try{
+    worker=await Tesseract.createWorker('eng');
+    await worker.setParameters({tessedit_char_whitelist:'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789',tessedit_pageseg_mode:'6'});
+    st.textContent='Buscando recuadro rojo…';
+  }catch(e){st.textContent='No cargó el lector. Revisa internet y recarga.'}
+  setInterval(tick,450);
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&v.srcObject&&!paused)v.play()});
+if(window.JsBarcode)start();else window.addEventListener('load',start);
+}
+</script>
+</body>
+</html>
