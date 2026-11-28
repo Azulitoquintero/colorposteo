@@ -83,7 +83,7 @@ function fix(t){
     const c=l.slice(-8);
     const d=c.slice(3).replace(/[A-Z]/g,x=>toD[x]||x);
     if(!/^[0-9]{5}$/.test(d))continue;
-    if((c.slice(3).match(/[0-9]/g)||[]).length<3)continue;
+    if((c.slice(3).match(/[0-9]/g)||[]).length<2)continue;
     const a=toL[c[0]]||c[0];
     if(!/[A-Z]/.test(a))continue;
     return a+c[1]+c[2]+d;
